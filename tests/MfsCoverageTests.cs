@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using MfsReader.Utilities;
+using MacTypes;
 
 namespace MfsReader.Tests;
 
@@ -260,7 +260,7 @@ public class MfsCoverageTests
         var data = new byte[MfsMasterDirectoryBlock.Size];
         CreateValidMdb().WriteTo(data);
 
-        // Set volume name length byte (offset 36) to 28 (> String27.Size = 27).
+        // Set volume name length byte (offset 36) to 28, more than Str27.Capacity (27).
         data[36] = 28;
 
         Assert.Throws<InvalidDataException>(() => new MfsMasterDirectoryBlock(data));
@@ -321,8 +321,8 @@ public class MfsCoverageTests
     {
         var entry = new MfsFileDirectoryBlock(
             flags: MfsFileDirectoryBlockFlags.EntryUsed,
-            fileType: String4.FromString("TEXT"),
-            creator: String4.FromString("ttxt"),
+            fileType: FourCharCode.FromString("TEXT"),
+            creator: FourCharCode.FromString("ttxt"),
             finderFlags: 0,
             folderNumber: 0,
             fileNumber: 1,
@@ -332,9 +332,9 @@ public class MfsCoverageTests
             resourceForkAllocationBlock: 0,
             resourceForkSize: 0,
             resourceForkAllocatedSize: 0,
-            creationDate: new MfsTimestamp(0),
-            lastModificationDate: new MfsTimestamp(0),
-            name: String255.FromString("Test"));
+            creationDate: MacTimestamp.MinValue,
+            lastModificationDate: MacTimestamp.MinValue,
+            name: Str255.FromString("Test"));
 
         var data = new byte[10]; // Way too small
         Assert.Throws<ArgumentException>("data", () => entry.WriteTo(data, out _));
@@ -555,7 +555,7 @@ public class MfsCoverageTests
         // ABM bytes = (300 * 3 + 1) / 2 = 450. First sector has 448 bytes available.
         // The remaining 2 bytes need a second sector read.
         var mdb = new MfsMasterDirectoryBlock(
-            creationDate: new MfsTimestamp(0),
+            creationDate: MacTimestamp.MinValue,
             attributes: 0,
             numberOfFiles: 0,
             fileDirectoryStart: 3,
@@ -566,7 +566,7 @@ public class MfsCoverageTests
             allocationBlockStart: 3,
             nextFileNumber: 1,
             freeAllocationBlocks: 0,
-            volumeName: String27.FromString("Test"));
+            volumeName: Str27.FromString("Test"));
 
         // Build a stream: boot blocks (1024) + MDB sector (512) + partial data (64).
         // Total = 1600 bytes. The ABM continuation read at offset 1536 needs 512 bytes
@@ -589,7 +589,7 @@ public class MfsCoverageTests
         ushort freeAllocationBlocks = 5)
     {
         return new MfsMasterDirectoryBlock(
-            creationDate: new MfsTimestamp(0),
+            creationDate: MacTimestamp.MinValue,
             attributes: 0,
             numberOfFiles: 1,
             fileDirectoryStart: 3,
@@ -600,15 +600,15 @@ public class MfsCoverageTests
             allocationBlockStart: 4,
             nextFileNumber: 2,
             freeAllocationBlocks: freeAllocationBlocks,
-            volumeName: String27.FromString("Test"));
+            volumeName: Str27.FromString("Test"));
     }
 
     private static byte[] CreateValidFdbBytes()
     {
         var entry = new MfsFileDirectoryBlock(
             flags: MfsFileDirectoryBlockFlags.EntryUsed,
-            fileType: String4.FromString("TEXT"),
-            creator: String4.FromString("ttxt"),
+            fileType: FourCharCode.FromString("TEXT"),
+            creator: FourCharCode.FromString("ttxt"),
             finderFlags: 0,
             folderNumber: 0,
             fileNumber: 1,
@@ -618,9 +618,9 @@ public class MfsCoverageTests
             resourceForkAllocationBlock: 0,
             resourceForkSize: 0,
             resourceForkAllocatedSize: 0,
-            creationDate: new MfsTimestamp(0),
-            lastModificationDate: new MfsTimestamp(0),
-            name: String255.FromString("Test"));
+            creationDate: MacTimestamp.MinValue,
+            lastModificationDate: MacTimestamp.MinValue,
+            name: Str255.FromString("Test"));
 
         var data = new byte[MfsFileDirectoryBlock.MinSize + 4];
         entry.WriteTo(data, out _);

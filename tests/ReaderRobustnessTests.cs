@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using MfsReader.Utilities;
+using MacTypes;
 
 namespace MfsReader.Tests;
 
@@ -13,11 +13,10 @@ public class ReaderRobustnessTests
     // ---- Embedded null bytes in names -------------------------------------------------
 
     [Fact]
-    public void FileDirectoryBlock_NameWithEmbeddedNull_ConsumesDeclaredLength()
+    public void FileDirectoryBlock_NameWithEmbeddedNull_ReadsTheWholeName()
     {
-        // 51 fixed bytes + a 5 byte name "f\0rst". Name is truncated at the null, but all
-        // 5 name bytes (and the whole entry) are still consumed. This used to trip a
-        // Debug.Assert, which terminates the process in Debug builds.
+        // 51 fixed bytes + a 5 byte name "f\0rst". The length byte counts the name, so the NUL
+        // is part of it and all 5 bytes are consumed.
         byte[] data = new byte[MfsFileDirectoryBlock.MinSize + 5];
         data[0] = (byte)MfsFileDirectoryBlockFlags.EntryUsed;
         data[MfsFileDirectoryBlock.MinSize - 1] = 5;
@@ -26,7 +25,59 @@ public class ReaderRobustnessTests
         var entry = new MfsFileDirectoryBlock(data, out int bytesRead);
 
         Assert.Equal(data.Length, bytesRead);
-        Assert.Equal("f", entry.Name.ToString());
+        Assert.Equal(5, entry.Name.Length);
+        Assert.Equal("f\0rst", entry.Name.ToString());
+
+        byte[] written = new byte[data.Length];
+        entry.WriteTo(written, out int bytesWritten);
+        Assert.Equal(data.Length, bytesWritten);
+        Assert.Equal(data, written);
+    }
+
+    [Fact]
+    public void FileDirectoryBlock_ZeroFileTypeAndCreator_ReadAsFourNulCharacters()
+    {
+        byte[] data = new byte[MfsFileDirectoryBlock.MinSize + 1];
+        data[0] = (byte)MfsFileDirectoryBlockFlags.EntryUsed;
+        data[MfsFileDirectoryBlock.MinSize - 1] = 1;
+        data[MfsFileDirectoryBlock.MinSize] = (byte)'a';
+
+        var entry = new MfsFileDirectoryBlock(data, out _);
+
+        Assert.Equal(0u, entry.FileType.Value);
+        Assert.Equal("\0\0\0\0", entry.FileType.ToString());
+        Assert.Equal(0u, entry.Creator.Value);
+    }
+
+    [Fact]
+    public void MasterDirectoryBlock_KeepsTheBytesAfterTheVolumeName()
+    {
+        byte[] image = CreateImage(w => w.AddFile("a", "TEXT", "ttxt"));
+        byte[] data = image.AsSpan(MdbOffset, MfsMasterDirectoryBlock.Size).ToArray();
+
+        // drVN: the length byte at offset 36, then 27 bytes. Put something after the name.
+        int nameLength = data[36];
+        data.AsSpan(37 + nameLength).Fill(0xAA);
+
+        var mdb = new MfsMasterDirectoryBlock(data);
+        byte[] written = new byte[MfsMasterDirectoryBlock.Size];
+        mdb.WriteTo(written);
+
+        Assert.Equal(nameLength, mdb.VolumeName.Length);
+        Assert.Equal(data, written);
+    }
+
+    [Fact]
+    public void MasterDirectoryBlock_VolumeNameStartingWithNul_IsRead()
+    {
+        byte[] image = CreateImage(w => w.AddFile("a", "TEXT", "ttxt"));
+        byte[] data = image.AsSpan(MdbOffset, MfsMasterDirectoryBlock.Size).ToArray();
+        data[36] = 3;
+        "\0ab"u8.CopyTo(data.AsSpan(37));
+
+        var mdb = new MfsMasterDirectoryBlock(data);
+
+        Assert.Equal("\0ab", mdb.VolumeName.ToString());
     }
 
     [Fact]
@@ -157,7 +208,7 @@ public class ReaderRobustnessTests
         // are marked with $FFF's in the block map". 512-byte allocation blocks 2-5 live in
         // sectors 3-6; block 3 (sector 4) holds the directory.
         var mdb = new MfsMasterDirectoryBlock(
-            creationDate: new MfsTimestamp(0),
+            creationDate: MacTimestamp.MinValue,
             attributes: 0,
             numberOfFiles: 1,
             fileDirectoryStart: 4,
@@ -168,12 +219,12 @@ public class ReaderRobustnessTests
             allocationBlockStart: 3,
             nextFileNumber: 2,
             freeAllocationBlocks: 2,
-            volumeName: String27.FromString("DirInAlloc"));
+            volumeName: Str27.FromString("DirInAlloc"));
         var map = new MfsAllocationBlockMap([0, 0, 1, 0xFFF, 0, 0]);
         var entry = new MfsFileDirectoryBlock(
             flags: MfsFileDirectoryBlockFlags.EntryUsed,
-            fileType: String4.FromString("TEXT"),
-            creator: String4.FromString("ttxt"),
+            fileType: FourCharCode.FromString("TEXT"),
+            creator: FourCharCode.FromString("ttxt"),
             finderFlags: 0,
             folderNumber: 0,
             fileNumber: 1,
@@ -183,9 +234,9 @@ public class ReaderRobustnessTests
             resourceForkAllocationBlock: 0,
             resourceForkSize: 0,
             resourceForkAllocatedSize: 0,
-            creationDate: new MfsTimestamp(0),
-            lastModificationDate: new MfsTimestamp(0),
-            name: String255.FromString("note"));
+            creationDate: MacTimestamp.MinValue,
+            lastModificationDate: MacTimestamp.MinValue,
+            name: Str255.FromString("note"));
 
         byte[] image = new byte[7 * VolumeLayout.SectorSize];
         mdb.WriteTo(image.AsSpan(MdbOffset, MfsMasterDirectoryBlock.Size));
@@ -396,37 +447,6 @@ public class ReaderRobustnessTests
 
         Assert.True(volume.MasterDirectoryBlock.FileDirectoryLength > 1);
         Assert.Equal(100, volume.GetEntries().Count());
-    }
-
-    // ---- Timestamps (integer tick arithmetic) ------------------------------------------
-
-    [Fact]
-    public void Timestamp_EpochTicksConstantMatchesTheMacEpoch()
-    {
-        Assert.Equal(MfsTimestamp.MacOSEpochTicks, new DateTime(1904, 1, 1).Ticks);
-    }
-
-    [Fact]
-    public void Timestamp_FromDateTime_AcceptsTheFullUInt32RangeAndRoundTrips()
-    {
-        var first = new DateTime(1904, 1, 1);
-        var last = new DateTime(1904, 1, 1).AddSeconds(uint.MaxValue);
-
-        Assert.Equal(0u, MfsTimestamp.FromDateTime(first).Value);
-        Assert.Equal(uint.MaxValue, MfsTimestamp.FromDateTime(last).Value);
-        Assert.Equal(last, new MfsTimestamp(uint.MaxValue).ToDateTime());
-        Assert.Throws<ArgumentOutOfRangeException>("dateTime", () => MfsTimestamp.FromDateTime(last.AddSeconds(1)));
-        Assert.Throws<ArgumentOutOfRangeException>("dateTime", () => MfsTimestamp.FromDateTime(first.AddTicks(-1)));
-    }
-
-    [Fact]
-    public void Timestamp_FromDateTime_TruncatesSubSecondPrecision()
-    {
-        var withFraction = new DateTime(2000, 1, 1, 0, 0, 0).AddMilliseconds(999);
-
-        Assert.Equal(
-            MfsTimestamp.FromDateTime(new DateTime(2000, 1, 1, 0, 0, 0)),
-            MfsTimestamp.FromDateTime(withFraction));
     }
 
     // ---- Allocation block map validation ----------------------------------------------

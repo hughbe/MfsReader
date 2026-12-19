@@ -24,8 +24,8 @@ MfsReader is designed for high performance with zero heap allocations during met
 | Parse File Directory Entry | ~28 ns | 0 B |
 
 This is achieved through:
-- **InlineArray structs** (`String4`, `String27`, `String255`) for fixed-size strings
-- **MfsTimestamp** for deferred timestamp conversion (stores raw `uint`, converts to `DateTime` only on demand)
+- **Inline array structs** from [MacTypes](https://github.com/hughbe/MacTypes) (`FourCharCode`, `Str27`, `Str255`) for file types, creators and names
+- **MacTimestamp**, also from MacTypes, which stores the raw `uint` and converts to `DateTime` only when asked
 - **Span-based parsing** for efficient binary data reading
 - **ArrayPool** for temporary buffers
 
@@ -179,9 +179,9 @@ Builder-pattern class for creating MFS disk images.
 Contains volume-level metadata (zero-allocation struct):
 
 - `Signature` - Volume signature (0xD2D7 for MFS)
-- `VolumeName` - Name of the volume (`String27` - zero-allocation, implicitly converts to `string`)
-- `CreationDate` - Volume creation date (`MfsTimestamp` - zero-allocation, implicitly converts to `DateTime`)
-- `LastBackupDate` - Volume last backup date (`MfsTimestamp` - zero-allocation, implicitly converts to `DateTime`)
+- `VolumeName` - Name of the volume (`Str27`, implicitly converts to `string`). It keeps the whole 28-byte field, including any bytes after the name, so `WriteTo` writes back the bytes it read
+- `CreationDate` - Volume creation date (`MacTimestamp`, implicitly converts to `DateTime`)
+- `LastBackupDate` - Volume last backup date (`MacTimestamp`, implicitly converts to `DateTime`)
 - `Attributes` - Volume attributes/flags
 - `NumberOfFiles` - Number of files in the volume
 - `FileDirectoryStart` - Starting sector of the file directory
@@ -197,18 +197,18 @@ Contains volume-level metadata (zero-allocation struct):
 
 Represents a file entry in the MFS volume (zero-allocation struct):
 
-- `Name` - File name (`String255` - zero-allocation, implicitly converts to `string`)
+- `Name` - File name (`Str255`, implicitly converts to `string`). The length byte counts the name, so a NUL byte in it is part of the name
 - `Flags` - Entry flags (used, locked)
 - `Version` - Version number
-- `FileType` - Four-character file type code (`String4` - zero-allocation)
-- `Creator` - Four-character creator code (`String4` - zero-allocation)
+- `FileType` - File type (`FourCharCode`). `ToString()` always gives four characters, NULs included
+- `Creator` - Creator (`FourCharCode`)
 - `FinderFlags` - Finder flags
 - `ParentLocationX` - horizontal coordinate of the file's icon in its window (signed)
 - `ParentLocationY` - vertical coordinate of the file's icon in its window (signed)
 - `FolderNumber` - Folder number
 - `FileNumber` - File number
-- `CreationDate` - File creation date (`MfsTimestamp` - zero-allocation, implicitly converts to `DateTime`)
-- `LastModificationDate` - File last modified date (`MfsTimestamp` - zero-allocation, implicitly converts to `DateTime`)
+- `CreationDate` - File creation date (`MacTimestamp`, implicitly converts to `DateTime`)
+- `LastModificationDate` - File last modified date (`MacTimestamp`, implicitly converts to `DateTime`)
 - `DataForkAllocationBlock` - Starting allocation block for data fork
 - `DataForkSize` - Size of the data fork in bytes
 - `DataForkAllocatedSize` - Allocated size of the data fork in bytes
@@ -216,15 +216,10 @@ Represents a file entry in the MFS volume (zero-allocation struct):
 - `ResourceForkSize` - Size of the resource fork in bytes
 - `ResourceForkAllocatedSize` - Allocated size of the resource fork in bytes
 
-### MfsTimestamp
+### Names, codes and dates
 
-Represents an MFS timestamp as seconds since midnight, January 1, 1904. Classic Mac OS stores the machine's local wall-clock time with no time zone, so the value is *not* UTC. Zero-allocation struct that avoids converting to `DateTime` during parsing:
-
-- `Value` - Raw timestamp value (seconds since the MacOS epoch)
-- `ToDateTime()` - Converts to a `DateTime` of `DateTimeKind.Unspecified` holding the wall-clock time (do not call `ToLocalTime()` on it)
-- `FromDateTime(dateTime)` - Local and unspecified values are used as wall-clock time; UTC values are converted to local time first
-- Implicit conversion to `DateTime` for seamless use
-- Implements `IEquatable<MfsTimestamp>`, `IComparable<MfsTimestamp>`, `IFormattable`
+`Str27`, `Str255`, `FourCharCode` and `MacTimestamp` come from the [MacTypes](https://github.com/hughbe/MacTypes)
+package, which documents them in full.
 
 ## Format notes
 
@@ -242,11 +237,12 @@ The reader aims to behave like the original Macintosh File Manager rather than r
 
 **Timestamps**
 
-Dates are seconds since midnight, 1 January 1904 in the **local time** of the Mac that wrote them; there is no time zone. `MfsTimestamp.ToDateTime()` therefore returns a `DateTimeKind.Unspecified` value holding that wall-clock time. It is not UTC, so don't call `ToLocalTime()` on it.
+Dates are seconds since midnight, 1 January 1904 in the **local time** of the Mac that wrote them; there is no time zone. `MacTimestamp.ToDateTime()` therefore returns a `DateTimeKind.Unspecified` value holding that wall-clock time. It is not UTC, so don't call `ToLocalTime()` on it.
 
 **Writing**
 
 - File names must be unique on the volume, ignoring case (`AddFile` throws `ArgumentException` otherwise).
+- A file name is 1 to 255 characters, a volume name 1 to 27, and a file type or creator exactly 4. Every character must be one that Mac OS Roman has. `AddFile` and `WriteTo` throw `ArgumentException`, naming the parameter, for a string that breaks either rule. A NUL character is allowed. It is written as byte 0 and read back as part of the name or code.
 - A volume can use at most **4093** allocation blocks. Block numbers start at 2 and `0xFFF` is reserved, so the highest usable block is `0xFFE`. Pick a larger `allocationBlockSize` for larger content.
 - Writing with no files produces a valid empty volume.
 - Created and modified times are set to the current local time.

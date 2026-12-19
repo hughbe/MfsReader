@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
-using MfsReader.Utilities;
+using MacTypes;
 
 namespace MfsReader;
 
@@ -28,12 +28,12 @@ public struct MfsFileDirectoryBlock
     /// <summary>
     /// Gets the file type.
     /// </summary>
-    public String4 FileType { get; }
+    public FourCharCode FileType { get; }
 
     /// <summary>
     /// Gets the file creator.
     /// </summary>
-    public String4 Creator { get; }
+    public FourCharCode Creator { get; }
 
     /// <summary>
     /// Gets the Finder flags.
@@ -93,17 +93,17 @@ public struct MfsFileDirectoryBlock
     /// <summary>
     /// Gets the creation date of the file.
     /// </summary>
-    public MfsTimestamp CreationDate { get; }
+    public MacTimestamp CreationDate { get; }
 
     /// <summary>
     /// Gets the last modification date of the file.
     /// </summary>
-    public MfsTimestamp LastModificationDate { get; }
+    public MacTimestamp LastModificationDate { get; }
 
     /// <summary>
     /// Gets the name of the file.
     /// </summary>
-    public String255 Name { get; }
+    public Str255 Name { get; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MfsFileDirectoryBlock"/> struct.
@@ -137,13 +137,13 @@ public struct MfsFileDirectoryBlock
         // flUsrWds (16 bytes) information used by the Finder
         // File type. This is often (but not always) a readable 4-character string.
         // When the type is unknown, it should be set to 0x3F3F3F3F.
-        FileType = new String4(data.Slice(offset, String4.Size));
-        offset += String4.Size;
+        FileType = new FourCharCode(data.Slice(offset, FourCharCode.Size));
+        offset += FourCharCode.Size;
 
         // File creator. This is often (but not always) a readable 4-character string.
         // When the appropriate application to open the file is unknown, it should be set to 0x3F3F3F3F.
-        Creator = new String4(data.Slice(offset, String4.Size));
-        offset += String4.Size;
+        Creator = new FourCharCode(data.Slice(offset, FourCharCode.Size));
+        offset += FourCharCode.Size;
 
         // Finder flags. Some of these flags mean different things
         // depending on the Finder version, so they're not documented here.
@@ -215,38 +215,33 @@ public struct MfsFileDirectoryBlock
 
         // fICrDat (long word) date and time of creation
         // Creation date, in seconds since midnight January 1st 1904.
-        CreationDate = new MfsTimestamp(data.Slice(offset, MfsTimestamp.Size));
-        offset += MfsTimestamp.Size;
+        CreationDate = new MacTimestamp(data.Slice(offset, MacTimestamp.Size));
+        offset += MacTimestamp.Size;
 
         // flMdDat (long word) date and time of last modification
         // Modification date, in seconds since midnight January 1st 1904.
-        LastModificationDate = new MfsTimestamp(data.Slice(offset, MfsTimestamp.Size));
-        offset += MfsTimestamp.Size;
+        LastModificationDate = new MacTimestamp(data.Slice(offset, MacTimestamp.Size));
+        offset += MacTimestamp.Size;
 
-        // flNam (byte) length of file name followed by file name
-        var nameLength = data[offset];
-        offset += 1;
-
+        // flNam (byte) length of file name, then flNam + 1 (bytes) characters of file name
+        // File name. This field has a variable length and contains a
+        // Pascal string. The first byte indicates the number of characters
+        // in the string, and that many of the following bytes contain the
+        // string. Every byte counts, NUL included.
+        byte nameLength = data[offset];
         if (nameLength == 0)
         {
             throw new InvalidDataException("File name must not be empty.");
         }
 
-        if (nameLength > data.Length - offset)
+        if (nameLength > data.Length - offset - 1)
         {
             throw new InvalidDataException("File name extends beyond the directory block boundary.");
         }
 
-        // flNam + 1 (bytes) characters of file name
-        // File name. This field has a variable length and contains a
-        // Pascal string. The first byte indicates the number of characters
-        // in the string, and that many of the following bytes contain the
-        // string.
-        Name = new String255(data.Slice(offset, nameLength));
-        offset += nameLength;
+        Name = new Str255(data.Slice(offset, 1 + nameLength));
+        offset += 1 + nameLength;
 
-        // Use the declared length rather than Name.Length: a stored name may contain
-        // an embedded null byte, which truncates Name but not the bytes consumed.
         bytesRead = offset;
         Debug.Assert(offset == MinSize + nameLength, "Did not read the expected number of bytes for the file directory block.");
     }
@@ -271,8 +266,8 @@ public struct MfsFileDirectoryBlock
     /// <param name="name">The file name.</param>
     public MfsFileDirectoryBlock(
         MfsFileDirectoryBlockFlags flags,
-        String4 fileType,
-        String4 creator,
+        FourCharCode fileType,
+        FourCharCode creator,
         ushort finderFlags,
         short folderNumber,
         uint fileNumber,
@@ -282,9 +277,9 @@ public struct MfsFileDirectoryBlock
         ushort resourceForkAllocationBlock,
         uint resourceForkSize,
         uint resourceForkAllocatedSize,
-        MfsTimestamp creationDate,
-        MfsTimestamp lastModificationDate,
-        String255 name)
+        MacTimestamp creationDate,
+        MacTimestamp lastModificationDate,
+        Str255 name)
     {
         Flags = flags;
         Version = 0;
@@ -338,12 +333,12 @@ public struct MfsFileDirectoryBlock
         offset += 1;
 
         // flUsrWds: File type (4 bytes)
-        FileType.AsReadOnlySpan().CopyTo(data.Slice(offset, String4.Size));
-        offset += String4.Size;
+        FileType.WriteTo(data.Slice(offset, FourCharCode.Size));
+        offset += FourCharCode.Size;
 
         // File creator (4 bytes)
-        Creator.AsReadOnlySpan().CopyTo(data.Slice(offset, String4.Size));
-        offset += String4.Size;
+        Creator.WriteTo(data.Slice(offset, FourCharCode.Size));
+        offset += FourCharCode.Size;
 
         // Finder flags (word)
         BinaryPrimitives.WriteUInt16BigEndian(data.Slice(offset, 2), FinderFlags);
@@ -389,20 +384,16 @@ public struct MfsFileDirectoryBlock
         offset += 4;
 
         // fICrDat (long word)
-        CreationDate.WriteTo(data.Slice(offset, MfsTimestamp.Size));
-        offset += MfsTimestamp.Size;
+        CreationDate.WriteTo(data.Slice(offset, MacTimestamp.Size));
+        offset += MacTimestamp.Size;
 
         // flMdDat (long word)
-        LastModificationDate.WriteTo(data.Slice(offset, MfsTimestamp.Size));
-        offset += MfsTimestamp.Size;
+        LastModificationDate.WriteTo(data.Slice(offset, MacTimestamp.Size));
+        offset += MacTimestamp.Size;
 
-        // flNam (byte) length of file name
-        data[offset] = (byte)nameLength;
-        offset += 1;
-
-        // flNam + 1 (bytes) characters of file name
-        Name.AsReadOnlySpan()[..nameLength].CopyTo(data.Slice(offset, nameLength));
-        offset += nameLength;
+        // flNam (byte) length of file name, then flNam + 1 (bytes) characters of file name
+        Name.AsReadOnlySpan()[..(1 + nameLength)].CopyTo(data.Slice(offset, 1 + nameLength));
+        offset += 1 + nameLength;
 
         bytesWritten = offset;
         Debug.Assert(offset == MinSize + nameLength, "Did not write the expected number of bytes for the file directory block.");

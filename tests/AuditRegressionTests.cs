@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using MfsReader.Utilities;
+using MacTypes;
 
 namespace MfsReader.Tests;
 
@@ -79,10 +79,58 @@ public class AuditRegressionTests
     }
 
     [Theory]
-    [InlineData("Bad\0Name", "TEXT", "ttxt", "name")]
-    [InlineData("Name", "T\0XT", "ttxt", "fileType")]
-    [InlineData("Name", "TEXT", "t\0xt", "creator")]
-    public void AddFile_WhenMetadataContainsNull_ThrowsArgumentException(
+    [InlineData("Bad\0Name", "TEXT", "ttxt")]
+    [InlineData("Name", "T\0XT", "ttxt")]
+    [InlineData("Name", "TEXT", "t\0xt")]
+    [InlineData("Name", "\0\0\0\0", "\0\0\0\0")]
+    public void AddFile_WhenMetadataContainsNul_WritesItAndReadsItBack(string name, string fileType, string creator)
+    {
+        var writer = new MfsDiskWriter();
+        writer.AddFile(name, fileType, creator, [1]);
+
+        MfsVolume volume = WriteAndOpen(writer, "Volume");
+        MfsFileDirectoryBlock entry = Assert.Single(volume.GetEntries());
+
+        Assert.Equal(name, entry.Name.ToString());
+        Assert.Equal(name.Length, entry.Name.Length);
+        Assert.Equal(fileType, entry.FileType.ToString());
+        Assert.Equal(creator, entry.Creator.ToString());
+        Assert.Equal([1], volume.GetDataForkData(entry));
+    }
+
+    [Fact]
+    public void WriteTo_WhenVolumeNameContainsNul_WritesItAndReadsItBack()
+    {
+        var writer = new MfsDiskWriter();
+        writer.AddFile("Name", "TEXT", "ttxt");
+
+        MfsVolume volume = WriteAndOpen(writer, "Bad\0Volume");
+
+        Assert.Equal("Bad\0Volume", volume.MasterDirectoryBlock.VolumeName.ToString());
+        Assert.Equal(10, volume.MasterDirectoryBlock.VolumeName.Length);
+    }
+
+    [Fact]
+    public void DiskWriter_RoundTripsHighBitCharacters()
+    {
+        var writer = new MfsDiskWriter();
+        writer.AddFile("Café", "TéXT", "ttxt");
+
+        MfsVolume volume = WriteAndOpen(writer, "Résumé");
+        MfsFileDirectoryBlock entry = Assert.Single(volume.GetEntries());
+
+        Assert.Equal((byte)0x8E, entry.FileType.AsReadOnlySpan()[1]);
+        Assert.Equal("TéXT", entry.FileType.ToString());
+        Assert.Equal((byte)0x8E, entry.Name.Bytes[3]);
+        Assert.True(entry.Name.Equals("Café"));
+        Assert.Equal("Résumé", volume.MasterDirectoryBlock.VolumeName.ToString());
+    }
+
+    [Theory]
+    [InlineData("Snowman ☃", "TEXT", "ttxt", "name")]
+    [InlineData("Name", "TE☃T", "ttxt", "fileType")]
+    [InlineData("Name", "TEXT", "tt☃t", "creator")]
+    public void AddFile_WhenMetadataHasCharacterMacRomanLacks_ThrowsArgumentException(
         string name,
         string fileType,
         string creator,
@@ -90,67 +138,18 @@ public class AuditRegressionTests
     {
         var writer = new MfsDiskWriter();
 
-        Assert.Throws<ArgumentException>(parameterName,
-            () => writer.AddFile(name, fileType, creator));
+        Assert.Throws<ArgumentException>(parameterName, () => writer.AddFile(name, fileType, creator));
     }
 
-    [Fact]
-    public void WriteTo_WhenVolumeNameContainsNull_ThrowsArgumentException()
+    [Theory]
+    [InlineData("TXT")]
+    [InlineData("TEXTS")]
+    public void AddFile_WhenFileTypeOrCreatorIsNotFourCharacters_ThrowsArgumentException(string code)
     {
         var writer = new MfsDiskWriter();
-        writer.AddFile("Name", "TEXT", "ttxt");
 
-        using var stream = new MemoryStream();
-        Assert.Throws<ArgumentException>("volumeName",
-            () => writer.WriteTo(stream, "Bad\0Volume"));
-    }
-
-    [Fact]
-    public void MacRomanStrings_RoundTripHighBitCharacters()
-    {
-        String4 string4 = String4.FromString("TéXT");
-        String27 string27 = String27.FromString("Résumé");
-        String255 string255 = String255.FromString("Café");
-
-        Assert.Equal((byte)0x8e, string4.AsReadOnlySpan()[1]);
-        Assert.Equal("TéXT", string4.ToString());
-        Assert.Equal("Résumé", string27.ToString());
-        Assert.Equal("Café", string255.ToString());
-        Assert.True(string255.Equals("Café"));
-    }
-
-    [Fact]
-    public void MacRomanStrings_RejectUnrepresentableCharacters()
-    {
-        Assert.ThrowsAny<ArgumentException>(() => String255.FromString("Snowman ☃"));
-    }
-
-    [Fact]
-    public void MacRomanStringComparisons_ReturnFalseForUnrepresentableCharacters()
-    {
-        Assert.False(String4.FromString("TEXT").Equals("☃EXT"));
-        Assert.False(String27.FromString("Ten chars!").Equals("123456789☃"));
-        Assert.False(String255.FromString("Ten chars!").Equals("123456789☃"));
-    }
-
-    [Fact]
-    public void StrictMacRoman_GetBytesRejectsEmbeddedNull()
-    {
-        Assert.Throws<ArgumentException>(() => StrictMacRoman.GetBytes("Bad\0text", new byte[8]));
-    }
-
-    [Fact]
-    public void FromDateTime_WhenBeforeMacEpoch_ThrowsArgumentOutOfRangeException()
-    {
-        Assert.Throws<ArgumentOutOfRangeException>("dateTime",
-            () => MfsTimestamp.FromDateTime(new DateTime(1903, 12, 31, 23, 59, 59, DateTimeKind.Unspecified)));
-    }
-
-    [Fact]
-    public void FromDateTime_WhenAfterMaximumTimestamp_ThrowsArgumentOutOfRangeException()
-    {
-        Assert.Throws<ArgumentOutOfRangeException>("dateTime",
-            () => MfsTimestamp.FromDateTime(new DateTime(2041, 1, 1, 0, 0, 0, DateTimeKind.Unspecified)));
+        Assert.Throws<ArgumentException>("fileType", () => writer.AddFile("Name", code, "ttxt"));
+        Assert.Throws<ArgumentException>("creator", () => writer.AddFile("Name", "TEXT", code));
     }
 
     [Fact]
@@ -370,15 +369,6 @@ public class AuditRegressionTests
         Assert.Equal((ushort)1, map.GetNextAllocationBlock(2));
     }
 
-    [Fact]
-    public void Timestamp_RejectsShortBuffers()
-    {
-        Assert.Throws<ArgumentException>(() => new MfsTimestamp(new byte[3]));
-
-        var timestamp = new MfsTimestamp(0);
-        Assert.Throws<ArgumentException>(() => timestamp.WriteTo(new byte[3]));
-    }
-
     [Theory]
     [InlineData(0u)]
     [InlineData(2147483648u)]
@@ -477,8 +467,8 @@ public class AuditRegressionTests
         var volume = new MfsVolume(stream);
         var entry = new MfsFileDirectoryBlock(
             flags: MfsFileDirectoryBlockFlags.EntryUsed,
-            fileType: String4.FromString("TEXT"),
-            creator: String4.FromString("ttxt"),
+            fileType: FourCharCode.FromString("TEXT"),
+            creator: FourCharCode.FromString("ttxt"),
             finderFlags: 0,
             folderNumber: 0,
             fileNumber: 1,
@@ -488,9 +478,9 @@ public class AuditRegressionTests
             resourceForkAllocationBlock: 0,
             resourceForkSize: 0,
             resourceForkAllocatedSize: 0,
-            creationDate: new MfsTimestamp(0),
-            lastModificationDate: new MfsTimestamp(0),
-            name: String255.FromString("Large"));
+            creationDate: MacTimestamp.MinValue,
+            lastModificationDate: MacTimestamp.MinValue,
+            name: Str255.FromString("Large"));
 
         Assert.Throws<InvalidDataException>(() => volume.GetDataForkData(entry));
 
@@ -562,6 +552,14 @@ public class AuditRegressionTests
         Assert.Throws<ArgumentException>("stream", () => new MfsVolume(stream, 4096));
     }
 
+    private static MfsVolume WriteAndOpen(MfsDiskWriter writer, string volumeName)
+    {
+        var stream = new MemoryStream();
+        writer.WriteTo(stream, volumeName);
+        stream.Position = 0;
+        return new MfsVolume(stream);
+    }
+
     private static byte[] CreateImage(byte[] data)
     {
         var writer = new MfsDiskWriter();
@@ -586,8 +584,8 @@ public class AuditRegressionTests
         bool emptyName = false) =>
         new(
             flags: MfsFileDirectoryBlockFlags.EntryUsed,
-            fileType: String4.FromString("TEXT"),
-            creator: String4.FromString("ttxt"),
+            fileType: FourCharCode.FromString("TEXT"),
+            creator: FourCharCode.FromString("ttxt"),
             finderFlags: 0,
             folderNumber: 0,
             fileNumber: 1,
@@ -597,9 +595,9 @@ public class AuditRegressionTests
             resourceForkAllocationBlock: 0,
             resourceForkSize: 0,
             resourceForkAllocatedSize: 0,
-            creationDate: new MfsTimestamp(0),
-            lastModificationDate: new MfsTimestamp(0),
-            name: emptyName ? default : String255.FromString("Test"));
+            creationDate: MacTimestamp.MinValue,
+            lastModificationDate: MacTimestamp.MinValue,
+            name: emptyName ? default : Str255.FromString("Test"));
 
     private static MfsMasterDirectoryBlock CreateMdb(
         ushort fileDirectoryStart = 3,
@@ -610,7 +608,7 @@ public class AuditRegressionTests
         ushort freeAllocationBlocks = 0,
         bool emptyVolumeName = false) =>
         new(
-            creationDate: new MfsTimestamp(0),
+            creationDate: MacTimestamp.MinValue,
             attributes: 0,
             numberOfFiles: 1,
             fileDirectoryStart: fileDirectoryStart,
@@ -621,7 +619,7 @@ public class AuditRegressionTests
             allocationBlockStart: 4,
             nextFileNumber: 2,
             freeAllocationBlocks: freeAllocationBlocks,
-            volumeName: emptyVolumeName ? default : String27.FromString("Test"));
+            volumeName: emptyVolumeName ? default : Str27.FromString("Test"));
 
     private sealed class BoundsOnlyStream(
         long position,

@@ -1,5 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
-using MfsReader.Utilities;
+using MacTypes;
 
 namespace MfsReader;
 
@@ -27,14 +28,19 @@ public sealed class MfsDiskWriter
     /// <summary>
     /// Adds a file to the disk image.
     /// </summary>
-    /// <param name="name">The file name (at most 255 characters). Must be unique on the volume, ignoring case.</param>
-    /// <param name="fileType">The 4-character file type code (e.g., "TEXT", "APPL").</param>
-    /// <param name="creator">The 4-character creator code.</param>
+    /// <param name="name">The file name: 1 to 255 characters that Mac OS Roman has. Must be unique on the volume,
+    /// ignoring case.</param>
+    /// <param name="fileType">The file type: four characters that Mac OS Roman has (e.g., "TEXT", "APPL").</param>
+    /// <param name="creator">The creator: four characters that Mac OS Roman has.</param>
     /// <param name="dataFork">The data fork contents, or null if the file has no data fork.</param>
     /// <param name="resourceFork">The resource fork contents, or null if the file has no resource fork.</param>
     /// <param name="flags">The file directory block flags.</param>
     /// <param name="finderFlags">The Finder flags.</param>
     /// <param name="folderNumber">The folder number (0 = root, -2 = desktop, -3 = trash).</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/>, <paramref name="fileType"/> or
+    /// <paramref name="creator"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when a string has the wrong number of characters or a character
+    /// that Mac OS Roman doesn't have, or when a file of the same name has already been added.</exception>
     public void AddFile(
         string name,
         string fileType,
@@ -49,26 +55,36 @@ public sealed class MfsDiskWriter
         ArgumentNullException.ThrowIfNull(fileType);
         ArgumentNullException.ThrowIfNull(creator);
 
-        if (name.Length == 0 || name.Length > String255.Size)
+        if (name.Length == 0 || name.Length > Str255.Capacity)
         {
-            throw new ArgumentException($"File name must be between 1 and {String255.Size} characters long.", nameof(name));
+            throw new ArgumentException($"File name must be between 1 and {Str255.Capacity} characters long.", nameof(name));
         }
 
-        if (fileType.Length != String4.Size)
+        if (fileType.Length != FourCharCode.Size)
         {
-            throw new ArgumentException($"File type must be exactly {String4.Size} characters long.", nameof(fileType));
+            throw new ArgumentException($"File type must be exactly {FourCharCode.Size} characters long.", nameof(fileType));
         }
 
-        if (creator.Length != String4.Size)
+        if (creator.Length != FourCharCode.Size)
         {
-            throw new ArgumentException($"Creator must be exactly {String4.Size} characters long.", nameof(creator));
+            throw new ArgumentException($"Creator must be exactly {FourCharCode.Size} characters long.", nameof(creator));
         }
 
-        // Encoding validates the name (no nulls, representable in Mac OS Roman, at most 255
-        // bytes). The encoded bytes are appended to the shared name buffer below.
-        String255 encodedName = EncodeString(name, String255.FromString, nameof(name));
-        String4 encodedFileType = EncodeString(fileType, String4.FromString, nameof(fileType));
-        String4 encodedCreator = EncodeString(creator, String4.FromString, nameof(creator));
+        // The lengths are checked above, so encoding fails only for a character Mac OS Roman doesn't have.
+        if (!Str255.TryFromString(name, out Str255 encodedName))
+        {
+            ThrowUnencodable(nameof(name));
+        }
+
+        if (!FourCharCode.TryFromString(fileType, out FourCharCode encodedFileType))
+        {
+            ThrowUnencodable(nameof(fileType));
+        }
+
+        if (!FourCharCode.TryFromString(creator, out FourCharCode encodedCreator))
+        {
+            ThrowUnencodable(nameof(creator));
+        }
 
         // Checked last so a failed call (e.g. invalid file type) does not reserve the name.
         if (!_fileNames.Add(name))
@@ -79,7 +95,7 @@ public sealed class MfsDiskWriter
         }
 
         int nameOffset = _nameBytes.Count;
-        _nameBytes.AddRange(encodedName.AsReadOnlySpan()[..encodedName.Length]);
+        _nameBytes.AddRange(encodedName.Bytes);
 
         _files.Add(new FileDefinition(
             nameOffset,
@@ -102,8 +118,13 @@ public sealed class MfsDiskWriter
     /// added, an empty volume is written.
     /// </summary>
     /// <param name="stream">The destination stream. Must be writable.</param>
-    /// <param name="volumeName">The volume name (at most 27 characters).</param>
+    /// <param name="volumeName">The volume name: 1 to 27 characters that Mac OS Roman has.</param>
     /// <param name="allocationBlockSize">The allocation block size in bytes. Must be a multiple of 512.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="stream"/> or
+    /// <paramref name="volumeName"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the stream isn't writable, the volume name has the wrong number
+    /// of characters or a character that Mac OS Roman doesn't have, or the allocation block size isn't a positive
+    /// multiple of 512.</exception>
     public void WriteTo(Stream stream, string volumeName = "Untitled", uint allocationBlockSize = 1024)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -126,12 +147,15 @@ public sealed class MfsDiskWriter
                 $"Allocation block size must not exceed {int.MaxValue} bytes.");
         }
 
-        if (volumeName.Length == 0 || volumeName.Length > String27.Size)
+        if (volumeName.Length == 0 || volumeName.Length > Str27.Capacity)
         {
-            throw new ArgumentException($"Volume name must be between 1 and {String27.Size} characters long.", nameof(volumeName));
+            throw new ArgumentException($"Volume name must be between 1 and {Str27.Capacity} characters long.", nameof(volumeName));
         }
 
-        String27 encodedVolumeName = EncodeString(volumeName, String27.FromString, nameof(volumeName));
+        if (!Str27.TryFromString(volumeName, out Str27 encodedVolumeName))
+        {
+            ThrowUnencodable(nameof(volumeName));
+        }
 
         ReadOnlySpan<FileDefinition> files = CollectionsMarshal.AsSpan(_files);
         ReadOnlySpan<byte> nameBytes = CollectionsMarshal.AsSpan(_nameBytes);
@@ -189,7 +213,7 @@ public sealed class MfsDiskWriter
 
         // Create the MDB.
         // Classic Mac volumes record local wall-clock time, not UTC.
-        var now = MfsTimestamp.FromDateTime(DateTime.Now);
+        var now = MacTimestamp.FromDateTime(DateTime.Now);
         var mdb = new MfsMasterDirectoryBlock(
             creationDate: now,
             attributes: 0,
@@ -291,7 +315,7 @@ public sealed class MfsDiskWriter
         ReadOnlySpan<FileDefinition> files,
         ReadOnlySpan<byte> nameBytes,
         uint allocationBlockSize,
-        MfsTimestamp timestamp,
+        MacTimestamp timestamp,
         Span<byte> block)
     {
         block.Clear();
@@ -335,7 +359,7 @@ public sealed class MfsDiskWriter
                 resourceForkAllocatedSize: (uint)((long)resourceBlocks * allocationBlockSize),
                 creationDate: timestamp,
                 lastModificationDate: timestamp,
-                name: new String255(nameBytes.Slice(file.NameOffset, file.NameLength)));
+                name: Str255.FromBytes(nameBytes.Slice(file.NameOffset, file.NameLength)));
 
             entry.WriteTo(block[blockOffset..], out _);
             blockOffset += alignedEntrySize;
@@ -403,31 +427,17 @@ public sealed class MfsDiskWriter
         return ((ushort)directoryLength, (ushort)(directoryStart + directoryLength));
     }
 
-    private static T EncodeString<T>(
-        string value,
-        Func<ReadOnlySpan<char>, T> encoder,
-        string parameterName)
-    {
-        try
-        {
-            return encoder(value);
-        }
-        catch (ArgumentException ex)
-        {
-            throw new ArgumentException(
-                "Value must not contain nulls and must be representable in Mac OS Roman.",
-                parameterName,
-                ex);
-        }
-    }
+    [DoesNotReturn]
+    private static void ThrowUnencodable(string parameterName) =>
+        throw new ArgumentException("The string has a character that Mac OS Roman doesn't have.", parameterName);
 
     // A struct (kept in the list's backing array) so adding a file doesn't allocate an object
     // of its own. The encoded name lives in _nameBytes at NameOffset, NameLength bytes long.
     private readonly record struct FileDefinition(
         int NameOffset,
         byte NameLength,
-        String4 FileType,
-        String4 Creator,
+        FourCharCode FileType,
+        FourCharCode Creator,
         byte[] DataFork,
         byte[] ResourceFork,
         MfsFileDirectoryBlockFlags Flags,
