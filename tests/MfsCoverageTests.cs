@@ -299,6 +299,24 @@ public class MfsCoverageTests
     }
 
     [Fact]
+    public void FileDirectoryBlock_ParentLocation_IsAPointVerticalFirst()
+    {
+        // The Finder stores the icon's location as a QuickDraw Point: the vertical coordinate, then the horizontal,
+        // both signed.
+        byte[] data = CreateValidFdbBytes();
+        BinaryPrimitives.WriteInt16BigEndian(data.AsSpan(12), -20);
+        BinaryPrimitives.WriteInt16BigEndian(data.AsSpan(14), 300);
+
+        var entry = new MfsFileDirectoryBlock(data, out int bytesRead);
+        Assert.Equal(300, entry.ParentLocationX);
+        Assert.Equal(-20, entry.ParentLocationY);
+
+        var written = new byte[bytesRead];
+        entry.WriteTo(written, out _);
+        Assert.Equal(data.AsSpan(0, bytesRead).ToArray(), written);
+    }
+
+    [Fact]
     public void FileDirectoryBlock_WriteTo_BufferTooSmall_ThrowsArgumentException()
     {
         var entry = new MfsFileDirectoryBlock(
