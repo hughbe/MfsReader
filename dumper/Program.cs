@@ -2,6 +2,7 @@
 using Spectre.Console.Cli;
 using System.ComponentModel;
 using System.Text.RegularExpressions;
+using MacTypes;
 using MfsReader;
 
 public sealed class Program
@@ -201,8 +202,8 @@ sealed class ListCommand : AsyncCommand<ListSettings>
                 table.AddRow(
                     index.ToString(),
                     Markup.Escape(entry.Name),
-                    Markup.Escape(entry.FileType),
-                    Markup.Escape(entry.Creator),
+                    Display.FormatCode(entry.FileType),
+                    Display.FormatCode(entry.Creator),
                     FormatForkSize(entry.DataForkSize, entry.DataForkAllocatedSize, entry.DataForkAllocationBlock),
                     FormatForkSize(entry.ResourceForkSize, entry.ResourceForkAllocatedSize, entry.ResourceForkAllocationBlock),
                     entry.CreationDate.ToString("yyyy-MM-dd HH:mm"),
@@ -232,8 +233,8 @@ sealed class ListCommand : AsyncCommand<ListSettings>
                     detailTable.AddRow("File Number", entry.FileNumber.ToString());
                     detailTable.AddRow("Flags", entry.Flags.ToString());
                     detailTable.AddRow("Version", entry.Version.ToString());
-                    detailTable.AddRow("File Type", Markup.Escape(entry.FileType));
-                    detailTable.AddRow("Creator", Markup.Escape(entry.Creator));
+                    detailTable.AddRow("File Type", Display.FormatCode(entry.FileType));
+                    detailTable.AddRow("Creator", Display.FormatCode(entry.Creator));
                     detailTable.AddRow("Finder Flags", $"0x{entry.FinderFlags:X4}");
                     detailTable.AddRow("Parent Location", $"({entry.ParentLocationX}, {entry.ParentLocationY})");
                     detailTable.AddRow("Folder Number", entry.FolderNumber.ToString());
@@ -457,7 +458,7 @@ sealed class HexDumpCommand : AsyncCommand<HexDumpSettings>
 
         var entry2 = targetEntry;
         AnsiConsole.MarkupLine($"[bold]File:[/] {Markup.Escape(entry2.Name)}");
-        AnsiConsole.MarkupLine($"[bold]Type:[/] {Markup.Escape(entry2.FileType)} / {Markup.Escape(entry2.Creator)}");
+        AnsiConsole.MarkupLine($"[bold]Type:[/] {Display.FormatCode(entry2.FileType)} / {Display.FormatCode(entry2.Creator)}");
         AnsiConsole.WriteLine();
 
         bool dumpData = settings.Fork is "data" or "both";
@@ -752,5 +753,26 @@ static class VolumeSelection
         }
 
         return [disk.Volumes[volumeIndex.Value - 1]];
+    }
+}
+
+/// <summary>
+/// Formats values for the console.
+/// </summary>
+static class Display
+{
+    // A code is shown as its four characters, or as a number when one of them is a control character, such as the
+    // four NULs of an unset type.
+    public static string FormatCode(FourCharCode code)
+    {
+        foreach (byte b in code.AsReadOnlySpan())
+        {
+            if (b < 0x20 || b == 0x7F)
+            {
+                return $"0x{code.Value:X8}";
+            }
+        }
+
+        return Markup.Escape(code);
     }
 }

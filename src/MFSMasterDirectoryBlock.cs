@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
-using MfsReader.Utilities;
+using MacTypes;
 
 namespace MfsReader;
 
@@ -22,12 +22,12 @@ public struct MfsMasterDirectoryBlock
     /// <summary>
     /// Gets the creation date of the volume.
     /// </summary>
-    public MfsTimestamp CreationDate { get; }
+    public MacTimestamp CreationDate { get; }
 
     /// <summary>
     /// Gets the last backup date of the volume.
     /// </summary>
-    public MfsTimestamp LastBackupDate { get; }
+    public MacTimestamp LastBackupDate { get; }
 
     /// <summary>
     /// Gets the attributes of the master directory block.
@@ -84,7 +84,7 @@ public struct MfsMasterDirectoryBlock
     /// <summary>
     /// Gets the volume name.
     /// </summary>
-    public String27 VolumeName { get; }
+    public Str27 VolumeName { get; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MfsMasterDirectoryBlock"/> struct from the given data.
@@ -116,13 +116,13 @@ public struct MfsMasterDirectoryBlock
 
         // drCrDate (long word) date and time of initialization
         // Creation date, in seconds since midnight January 1st 1904.
-        CreationDate = new MfsTimestamp(data.Slice(offset, MfsTimestamp.Size));
-        offset += MfsTimestamp.Size;
+        CreationDate = new MacTimestamp(data.Slice(offset, MacTimestamp.Size));
+        offset += MacTimestamp.Size;
 
         // drLsBkUp (long word) date and time of last backup
         // Last backup date, in seconds since midnight January 1st 1904.
-        LastBackupDate = new MfsTimestamp(data.Slice(offset, MfsTimestamp.Size));
-        offset += MfsTimestamp.Size;
+        LastBackupDate = new MacTimestamp(data.Slice(offset, MacTimestamp.Size));
+        offset += MacTimestamp.Size;
 
         // drAtrb (word) volume attributes
         // Attributes. Bit 7 is set if the volume is locked by hardware.
@@ -177,23 +177,20 @@ public struct MfsMasterDirectoryBlock
         FreeAllocationBlocks = BinaryPrimitives.ReadUInt16BigEndian(data[offset..]);
         offset += 2;
 
-        // drVN (byte) length of volume name.
-        var volumeNameLength = data[offset];
-        offset += 1;
-
-        if (volumeNameLength == 0 || volumeNameLength > String27.Size)
-        {
-            throw new InvalidDataException($"Volume name length must be between 1 and {String27.Size} bytes.");
-        }
-
-        // drVN + 1 (bytes) characters of volume name
+        // drVN (byte) length of volume name, then drVN + 1 (bytes) characters of volume name.
         // Volume name. This field has a fixed length, but it contains a
         // variable-length Pascal string. The first byte indicates the
         // number of characters in the string, and that many of the following
         // bytes contain the string. Any remaining bytes should be padded with
-        // zeroes.
-        VolumeName = new String27(data.Slice(offset, volumeNameLength));
-        offset += String27.Size;
+        // zeroes; Str27 keeps them, so writing the block back gives the same bytes.
+        byte volumeNameLength = data[offset];
+        if (volumeNameLength == 0 || volumeNameLength > Str27.Capacity)
+        {
+            throw new InvalidDataException($"Volume name length must be between 1 and {Str27.Capacity} bytes.");
+        }
+
+        VolumeName = new Str27(data.Slice(offset, Str27.Size));
+        offset += Str27.Size;
 
         ValidateFields(
             NumberOfAllocationBlocks,
@@ -221,7 +218,7 @@ public struct MfsMasterDirectoryBlock
     /// <param name="freeAllocationBlocks">The number of free allocation blocks.</param>
     /// <param name="volumeName">The volume name.</param>
     public MfsMasterDirectoryBlock(
-        MfsTimestamp creationDate,
+        MacTimestamp creationDate,
         MfsMasterDirectoryBlockAttributes attributes,
         ushort numberOfFiles,
         ushort fileDirectoryStart,
@@ -232,11 +229,11 @@ public struct MfsMasterDirectoryBlock
         ushort allocationBlockStart,
         uint nextFileNumber,
         ushort freeAllocationBlocks,
-        String27 volumeName)
+        Str27 volumeName)
     {
         Signature = 0xD2D7;
         CreationDate = creationDate;
-        LastBackupDate = new MfsTimestamp(0);
+        LastBackupDate = MacTimestamp.MinValue;
         Attributes = attributes;
         NumberOfFiles = numberOfFiles;
         FileDirectoryStart = fileDirectoryStart;
@@ -275,12 +272,12 @@ public struct MfsMasterDirectoryBlock
         offset += 2;
 
         // drCrDate (long word)
-        CreationDate.WriteTo(data.Slice(offset, MfsTimestamp.Size));
-        offset += MfsTimestamp.Size;
+        CreationDate.WriteTo(data.Slice(offset, MacTimestamp.Size));
+        offset += MacTimestamp.Size;
 
         // drLsBkUp (long word)
-        LastBackupDate.WriteTo(data.Slice(offset, MfsTimestamp.Size));
-        offset += MfsTimestamp.Size;
+        LastBackupDate.WriteTo(data.Slice(offset, MacTimestamp.Size));
+        offset += MacTimestamp.Size;
 
         // drAtrb (word)
         BinaryPrimitives.WriteUInt16BigEndian(data.Slice(offset, 2), (ushort)Attributes);
@@ -322,14 +319,9 @@ public struct MfsMasterDirectoryBlock
         BinaryPrimitives.WriteUInt16BigEndian(data[offset..], FreeAllocationBlocks);
         offset += 2;
 
-        // drVN (byte) length of volume name
-        int volumeNameLength = VolumeName.Length;
-        data[offset] = (byte)volumeNameLength;
-        offset += 1;
-
-        // drVN + 1 (bytes) characters of volume name
-        VolumeName.AsReadOnlySpan()[..volumeNameLength].CopyTo(data.Slice(offset, String27.Size));
-        offset += String27.Size;
+        // drVN (byte) length of volume name, then drVN + 1 (bytes) characters of volume name
+        VolumeName.AsReadOnlySpan().CopyTo(data.Slice(offset, Str27.Size));
+        offset += Str27.Size;
 
         Debug.Assert(offset == Size, "Did not write all Master Directory Block data.");
     }
@@ -339,7 +331,7 @@ public struct MfsMasterDirectoryBlock
         uint allocationBlockSize,
         uint clumpSize,
         ushort freeAllocationBlocks,
-        String27 volumeName)
+        Str27 volumeName)
     {
         if (numberOfAllocationBlocks > 4094)
         {

@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Text;
-using MfsReader.Utilities;
 
 namespace MfsReader.Tests;
 

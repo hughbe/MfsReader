@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using MfsReader.Utilities;
+using MacTypes;
 
 namespace MfsReader.Tests;
 
@@ -221,7 +221,7 @@ public class MfsValidationTests
         ushort freeAllocationBlocks = 5)
     {
         return new MfsMasterDirectoryBlock(
-            creationDate: new MfsTimestamp(0),
+            creationDate: MacTimestamp.MinValue,
             attributes: 0,
             numberOfFiles: 1,
             fileDirectoryStart: 3,
@@ -232,7 +232,7 @@ public class MfsValidationTests
             allocationBlockStart: 4,
             nextFileNumber: 2,
             freeAllocationBlocks: freeAllocationBlocks,
-            volumeName: String27.FromString("Test"));
+            volumeName: Str27.FromString("Test"));
     }
 
     private static byte[] CreateValidFdbBytes(
@@ -245,8 +245,8 @@ public class MfsValidationTests
     {
         var entry = new MfsFileDirectoryBlock(
             flags: MfsFileDirectoryBlockFlags.EntryUsed,
-            fileType: String4.FromString("TEXT"),
-            creator: String4.FromString("ttxt"),
+            fileType: FourCharCode.FromString("TEXT"),
+            creator: FourCharCode.FromString("ttxt"),
             finderFlags: 0,
             folderNumber: 0,
             fileNumber: 1,
@@ -256,9 +256,9 @@ public class MfsValidationTests
             resourceForkAllocationBlock: resourceForkAllocationBlock,
             resourceForkSize: resourceForkSize,
             resourceForkAllocatedSize: resourceForkAllocatedSize,
-            creationDate: new MfsTimestamp(0),
-            lastModificationDate: new MfsTimestamp(0),
-            name: String255.FromString("Test"));
+            creationDate: MacTimestamp.MinValue,
+            lastModificationDate: MacTimestamp.MinValue,
+            name: Str255.FromString("Test"));
 
         var data = new byte[MfsFileDirectoryBlock.MinSize + 4]; // 4 = "Test".Length
         entry.WriteTo(data, out _);
