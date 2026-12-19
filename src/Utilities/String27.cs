@@ -80,7 +80,7 @@ public struct String27 : ISpanFormattable, IEquatable<String27>
             return false;
         }
 
-        charsWritten = MacRomanEncoding.GetChars(span[..length], destination);
+        charsWritten = StrictMacRoman.GetChars(span[..length], destination);
         return true;
     }
 
@@ -97,7 +97,7 @@ public struct String27 : ISpanFormattable, IEquatable<String27>
         ReadOnlySpan<byte> span = AsReadOnlySpan();
         int length = Length;
 
-        return MacRomanEncoding.GetString(span[..length]);
+        return StrictMacRoman.GetString(span[..length]);
     }
 
     /// <summary>
@@ -116,7 +116,7 @@ public struct String27 : ISpanFormattable, IEquatable<String27>
         Span<byte> encoded = stackalloc byte[Size];
         try
         {
-            MacRomanEncoding.GetBytes(other, encoded);
+            StrictMacRoman.GetBytes(other, encoded);
             return AsReadOnlySpan()[..length].SequenceEqual(encoded[..length]);
         }
         catch (EncoderFallbackException)
@@ -178,14 +178,14 @@ public struct String27 : ISpanFormattable, IEquatable<String27>
     /// <exception cref="ArgumentException">Thrown when the value is longer than <see cref="Size"/> characters.</exception>
     public static String27 FromString(ReadOnlySpan<char> value)
     {
-        int byteCount = MacRomanEncoding.GetByteCount(value);
+        int byteCount = StrictMacRoman.GetByteCount(value);
         if (byteCount > Size)
         {
             throw new ArgumentException($"Value must be at most {Size} bytes when encoded as Mac OS Roman.", nameof(value));
         }
 
         var result = new String27();
-        MacRomanEncoding.GetBytes(value, result.AsSpan());
+        StrictMacRoman.GetBytes(value, result.AsSpan());
 
         return result;
     }

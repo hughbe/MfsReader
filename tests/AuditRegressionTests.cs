@@ -134,9 +134,9 @@ public class AuditRegressionTests
     }
 
     [Fact]
-    public void MacRomanEncoding_GetBytesRejectsEmbeddedNull()
+    public void StrictMacRoman_GetBytesRejectsEmbeddedNull()
     {
-        Assert.Throws<ArgumentException>(() => MacRomanEncoding.GetBytes("Bad\0text", new byte[8]));
+        Assert.Throws<ArgumentException>(() => StrictMacRoman.GetBytes("Bad\0text", new byte[8]));
     }
 
     [Fact]
