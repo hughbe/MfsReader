@@ -12,7 +12,7 @@ A lightweight, high-performance .NET library for reading classic Macintosh File 
 - Extract both data and resource forks from files
 - Access file metadata (name, type, creator, dates, sizes)
 - **Zero-allocation parsing** - File and volume metadata parsing allocates no heap memory
-- Support for .NET 9.0
+- Support for .NET 10
 
 ## Performance
 
@@ -374,7 +374,7 @@ Files are written as `<Name>.data` and `<Name>.res`, with invalid filename chara
 
 ## Requirements
 
-- .NET 9.0 or later
+- .NET 10 or later
 
 ## Releasing
 
