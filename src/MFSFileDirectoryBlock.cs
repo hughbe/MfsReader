@@ -41,14 +41,14 @@ public struct MfsFileDirectoryBlock
     public ushort FinderFlags { get; }
 
     /// <summary>
-    /// Gets the X-coordinate of the file's location within the parent.
+    /// Gets the horizontal coordinate of the file's icon in its window.
     /// </summary>
-    public ushort ParentLocationX { get; }
+    public short ParentLocationX { get; }
 
     /// <summary>
-    /// Gets the Y-coordinate of the file's location within the parent.
+    /// Gets the vertical coordinate of the file's icon in its window.
     /// </summary>
-    public ushort ParentLocationY { get; }
+    public short ParentLocationY { get; }
 
     /// <summary>
     /// Gets the folder number.
@@ -154,11 +154,12 @@ public struct MfsFileDirectoryBlock
 
         // Position. This determines where in the window the file's
         // icon will be displayed. This may safely be set to 0 when
-        // it's not needed.
-        ParentLocationX = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(offset, 2));
+        // it's not needed. It is a QuickDraw Point: the vertical
+        // coordinate, then the horizontal, both signed.
+        ParentLocationY = BinaryPrimitives.ReadInt16BigEndian(data.Slice(offset, 2));
         offset += 2;
 
-        ParentLocationY = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(offset, 2));
+        ParentLocationX = BinaryPrimitives.ReadInt16BigEndian(data.Slice(offset, 2));
         offset += 2;
 
         // Folder number. This determines which window the file will be
@@ -348,12 +349,11 @@ public struct MfsFileDirectoryBlock
         BinaryPrimitives.WriteUInt16BigEndian(data.Slice(offset, 2), FinderFlags);
         offset += 2;
 
-        // Position X (word)
-        BinaryPrimitives.WriteUInt16BigEndian(data.Slice(offset, 2), ParentLocationX);
+        // Position, a QuickDraw Point: vertical (word), then horizontal (word)
+        BinaryPrimitives.WriteInt16BigEndian(data.Slice(offset, 2), ParentLocationY);
         offset += 2;
 
-        // Position Y (word)
-        BinaryPrimitives.WriteUInt16BigEndian(data.Slice(offset, 2), ParentLocationY);
+        BinaryPrimitives.WriteInt16BigEndian(data.Slice(offset, 2), ParentLocationX);
         offset += 2;
 
         // Folder number (word)

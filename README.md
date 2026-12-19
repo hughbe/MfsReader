@@ -203,8 +203,8 @@ Represents a file entry in the MFS volume (zero-allocation struct):
 - `FileType` - Four-character file type code (`String4` - zero-allocation)
 - `Creator` - Four-character creator code (`String4` - zero-allocation)
 - `FinderFlags` - Finder flags
-- `ParentLocationX` - X-coordinate of file's location in parent
-- `ParentLocationY` - Y-coordinate of file's location in parent
+- `ParentLocationX` - horizontal coordinate of the file's icon in its window (signed)
+- `ParentLocationY` - vertical coordinate of the file's icon in its window (signed)
 - `FolderNumber` - Folder number
 - `FileNumber` - File number
 - `CreationDate` - File creation date (`MfsTimestamp` - zero-allocation, implicitly converts to `DateTime`)
